@@ -19,7 +19,6 @@ import { Undo2, Redo2 } from 'lucide-react';
 import TextNode, { TextNodeData } from './TextNode';
 import NodesPanel from './NodesPanel';
 import SettingsPanel from './SettingsPanel';
-import { supabase } from '../lib/supabase';
 
 interface HistoryState {
   nodes: Node<TextNodeData>[];
@@ -41,7 +40,6 @@ function FlowBuilderContent() {
     useState<ReactFlowInstance | null>(null);
   const [selectedNode, setSelectedNode] = useState<Node<TextNodeData> | null>(null);
   const [saveError, setSaveError] = useState<string>('');
-  const [currentFlowId, setCurrentFlowId] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [showMobileNodes, setShowMobileNodes] = useState(false);
   
@@ -195,39 +193,31 @@ function FlowBuilderContent() {
     setNodes([]);
     setEdges([]);
     setSelectedNode(null);
-    setCurrentFlowId(null);
     setUndoStack([]);
     setRedoStack([]);
     setSaveError('');
   }, [nodes.length, setNodes, setEdges]);
 
   useEffect(() => {
-    const loadLatestFlow = async () => {
+    const loadSavedFlow = () => {
       try {
-        const { data, error } = await supabase
-          .from('chatbot_flows')
-          .select('*')
-          .order('updated_at', { ascending: false })
-          .limit(1)
-          .maybeSingle();
+        const savedFlow = localStorage.getItem('chatbotFlow');
+        if (!savedFlow) return;
 
-        if (error) throw error;
+        const flowData = JSON.parse(savedFlow);
+        if (flowData.nodes) {
+          const cleanedNodes = flowData.nodes.map((node: Node<TextNodeData>) => {
+            // Clean up old default text
+            if (node.data.text === 'Text Message' || node.data.text === 'Text Messagef') {
+              return { ...node, data: { ...node.data, text: '' } };
+            }
+            return node;
+          });
+          setNodes(cleanedNodes);
+        }
+        if (flowData.edges) setEdges(flowData.edges);
 
-        if (data && data.flow_data) {
-          const flowData = data.flow_data;
-          if (flowData.nodes) {
-            const cleanedNodes = flowData.nodes.map((node: Node<TextNodeData>) => {
-              // Clean up old default text
-              if (node.data.text === 'Text Message' || node.data.text === 'Text Messagef') {
-                return { ...node, data: { ...node.data, text: '' } };
-              }
-              return node;
-            });
-            setNodes(cleanedNodes);
-          }
-          if (flowData.edges) setEdges(flowData.edges);
-          setCurrentFlowId(data.id);
-
+        if (flowData.nodes?.length) {
           const maxId = flowData.nodes.reduce((max: number, node: Node) => {
             const match = node.id.match(/node_(\d+)/);
             if (match) {
@@ -239,11 +229,11 @@ function FlowBuilderContent() {
           nodeId = maxId + 1;
         }
       } catch (error) {
-        console.error('Error loading flow:', error);
+        console.error('Error loading saved flow:', error);
       }
     };
 
-    loadLatestFlow();
+    loadSavedFlow();
   }, [setNodes, setEdges]);
 
   const validateAndSave = useCallback(async () => {
@@ -274,30 +264,7 @@ function FlowBuilderContent() {
         edges,
       };
 
-      if (currentFlowId) {
-        const { error } = await supabase
-          .from('chatbot_flows')
-          .update({
-            flow_data: flowData,
-            updated_at: new Date().toISOString(),
-          })
-          .eq('id', currentFlowId);
-
-        if (error) throw error;
-      } else {
-        const { data, error } = await supabase
-          .from('chatbot_flows')
-          .insert({
-            name: 'Chatbot Flow',
-            flow_data: flowData,
-          })
-          .select()
-          .single();
-
-        if (error) throw error;
-        if (data) setCurrentFlowId(data.id);
-      }
-
+      localStorage.setItem('chatbotFlow', JSON.stringify(flowData));
       alert('Flow saved successfully!');
     } catch (error) {
       console.error('Error saving flow:', error);
@@ -305,7 +272,7 @@ function FlowBuilderContent() {
     } finally {
       setIsSaving(false);
     }
-  }, [nodes, edges, currentFlowId]);
+  }, [nodes, edges]);
 
   return (
     <div className="h-screen flex flex-col">
